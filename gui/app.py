@@ -1923,6 +1923,7 @@ class MainWindow(QMainWindow):
             sources_dir=base_dir / "sources",
             cookie_manager=self.cookie_manager,
             event_bus=self._gui_bus,
+            settings=self.settings,
         )
         # 编辑某源 → 打开编辑器对话框
         self.source_page.edit_requested.connect(self._open_source_editor)

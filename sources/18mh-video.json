@@ -155,6 +155,15 @@
     },
     "detail": {
       "fields": {
+        "cover": {
+          "fallback": [
+            {"css": "meta[property='og:image']", "attr": "content"},
+            {"css": "meta[property='og:video:thumbnail']", "attr": "content"},
+            {"css": "video[poster]", "attr": "poster"},
+            {"css": "img.jm-vdetail__cover", "attr": "data-src"},
+            {"css": "img.jm-vdetail__cover", "attr": "src"}
+          ]
+        },
         "title": {
           "fallback": [
             {

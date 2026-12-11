@@ -57,6 +57,10 @@ python -m tools.source_check.run --show-registry
 
 也可以直接跑脚本：`python tools\source_check\run.py --all --stage content`（会自己加 sys.path）。
 
+## 源管理界面中的后台模型维护
+
+“源管理”页新增“模型维护”“暂停任务”和“每日自动”控件。每日计划默认关闭，启用后只扫描当前已启用源，按本地设置的间隔运行；可随时暂停。任务在后台线程逐源执行，界面显示当前源、进度及 healthy/indeterminate/verified/rolled back 等结果。退出应用会停止后续调度，不会悄悄常驻服务。
+
 ## 自动模型辅助源维护
 
 `tools.source_maintainer maintain` 可按指定源或全部 53 个已登记源巡检；`report` 是用户主动报障入口。二者都会以 source_check 的实测结果为准，不把用户描述直接当损坏结论。

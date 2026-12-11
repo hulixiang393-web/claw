@@ -84,6 +84,25 @@ def test_local_playback_prefetch_uses_hls_config(monkeypatch):
     assert calls == [(True, 8, 4)]
 
 
+def test_18mh_video_prefetch_config_is_applied_to_media_proxy(monkeypatch):
+    from pathlib import Path
+    from framework.config import load_source
+    from gui.pages.reader.video_view import VideoView
+
+    source = load_source(Path(__file__).resolve().parents[1] / "sources" / "18mh-video.json")
+    calls = []
+
+    class Proxy:
+        def configure_prefetch(self, enabled, depth, workers):
+            calls.append((enabled, depth, workers))
+
+    view = VideoView.__new__(VideoView)
+    view._source = source
+    monkeypatch.setattr("framework.media_proxy.MediaProxy.instance", staticmethod(lambda: Proxy()))
+    view._configure_playback_prefetch("https://18mh.net/media/m3u8?url=signed")
+    assert calls == [(True, 12, 4)]
+
+
 def test_local_hls_without_source_tuning_uses_bounded_prefetch(monkeypatch):
     from gui.pages.reader.video_view import VideoView
 

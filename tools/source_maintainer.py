@@ -138,13 +138,14 @@ def _classify_record(record: dict) -> dict:
     stage_name = str(failing.get("stage") or "")
     detail = str(failing.get("detail") or record.get("detail") or "")
     diagnostic = record.get("diagnostic") or {}
-    if fault == "SELECTOR_MISS" and stage_name == "list" and not diagnostic:
-        state = "repair_candidate"
-    elif fault == "SELECTOR_MISS" and stage_name == "list" and isinstance(diagnostic, dict):
+    if fault == "SELECTOR_MISS" and stage_name == "list" and isinstance(diagnostic, dict):
         list_check = diagnostic.get("list") or {}
         snapshot = list_check.get("snap_info") or {}
         if snapshot.get("error") or snapshot.get("antibot") or not snapshot.get("html_len"):
             fault = str(list_check.get("fault") or "REQUEST_ERROR").upper()
+            state = "indeterminate"
+        else:
+            state = "repair_candidate"
     if fault in NETWORK_FAULTS or any(token in fault for token in ("TIMEOUT", "ANTIBOT", "CONNECTION", "HTTP_5")):
         state = "indeterminate"
     elif fault in REPAIRABLE_FAULTS and stage_name == "list":
@@ -284,21 +285,24 @@ def _write_proposal(proposal: dict) -> Path:
     return destination
 
 
-def propose(report_path: str, base_url: str, model_name: str, api_key: str | None) -> Path:
+def propose(report_path: str, base_url: str, model_name: str, api_key: str | None,
+            user_feedback: dict | None = None) -> Path:
     payload = _load_report(report_path)
-    eligible = any(item["state"] == "repair_candidate" for item in payload["classification"])
-    content_review = any(item["state"] == "content_failure_review" for item in payload["classification"])
-    model_result = (_model_request(payload, base_url, model_name, api_key)
-                    if eligible or content_review
+    eligible = any(item["state"] in {"repair_candidate", "content_failure_review"}
+                    for item in payload["classification"])
+    payload["user_feedback"] = _redact(user_feedback or {})
+    model_result = (_model_request(payload, base_url, model_name, api_key) if eligible
                     else {"summary": "No actionable source failure", "patches": []})
     payload["report_name"] = Path(report_path).name
     return _write_proposal(_with_model_result(payload, model_result))
 
 
-def propose_with_dsh(report_path: str, model_route: str) -> Path:
+def propose_with_dsh(report_path: str, model_route: str,
+                     user_feedback: dict | None = None) -> Path:
     payload = _load_report(report_path)
     eligible = any(item["state"] in {"repair_candidate", "content_failure_review"}
                     for item in payload["classification"])
+    payload["user_feedback"] = _redact(user_feedback or {})
     if not eligible:
         return _write_proposal(_with_model_result(payload, {"summary": "No actionable source failure", "patches": []}))
     task = (SYSTEM_PROMPT + "\n\n仅基于下列 JSON 提出补丁：\n" +
@@ -556,20 +560,17 @@ def _eligible_after_confirmation(source_id: str, first: dict, *, stages: list[st
 
 
 def _model_proposal(report_path: str, model: str, model_route: str, base_url: str,
-                    model_name: str, api_key: str | None) -> Path:
-    return (propose_with_dsh(report_path, model_route) if model == "dsh"
-            else propose(report_path, base_url, model_name, api_key))
+                    model_name: str, api_key: str | None, user_feedback: dict | None = None) -> Path:
+    return (propose_with_dsh(report_path, model_route, user_feedback) if model == "dsh"
+            else propose(report_path, base_url, model_name, api_key, user_feedback))
 
 
 def _apply_and_verify(report_path: str, stages: list[str], *, model: str, model_route: str,
                        base_url: str, model_name: str, api_key: str | None,
                        proxy: str | None, timeout: float, retries: int,
                        user_reason: str = "", user_evidence: str = "") -> dict:
-    proposal = _model_proposal(report_path, model, model_route, base_url, model_name, api_key)
-    if user_reason or user_evidence:
-        data = _json_load(proposal)
-        data["user_feedback"] = {"reason": _redact(user_reason), "evidence": _redact(user_evidence)}
-        atomic_write_json(proposal, data)
+    proposal = _model_proposal(report_path, model, model_route, base_url, model_name, api_key,
+                               {"reason": user_reason, "evidence": user_evidence})
     proposal_data = _json_load(proposal)
     if not proposal_data.get("patches"):
         return {"state": "no_safe_patch", "proposal": str(proposal)}

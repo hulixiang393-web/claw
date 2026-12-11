@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -40,6 +41,7 @@ from framework.source_manager import (
 from framework.config import SourceConfig, ConfigError
 from framework.events import EVENT_SOURCE_VISIBILITY_CHANGED
 from framework.selfcheck import StructureChecker
+from framework.source_maintenance_runner import SourceMaintenanceRunner
 
 from gui.components import EmptyState
 from .base_page import BasePage
@@ -297,7 +299,8 @@ class SourcePage(BasePage):
     edit_requested = Signal(str)
 
     def __init__(self, source_manager: SourceManager, checker: StructureChecker,
-                 sources_dir, cookie_manager=None, parent=None, event_bus=None):
+                 sources_dir, cookie_manager=None, parent=None, event_bus=None,
+                 settings=None, model_route="deepseek-official"):
         super().__init__(parent)
         # Source management is intentionally monochrome; health/type colors are
         # set directly on their dedicated widgets below.
@@ -307,6 +310,14 @@ class SourcePage(BasePage):
         self._sources_dir = Path(sources_dir)
         self._cookie_manager = cookie_manager
         self._bus = event_bus
+        self._settings = settings
+        self._model_route = model_route
+        self._maintenance_runner = SourceMaintenanceRunner(parent=self)
+        self._maintenance_runner.progress.connect(self._on_maintenance_progress)
+        self._maintenance_runner.finished.connect(self._on_maintenance_finished)
+        self._maintenance_timer = QTimer(self)
+        self._maintenance_timer.setSingleShot(True)
+        self._maintenance_timer.timeout.connect(self._on_maintenance_timer)
         self._rows: list = []
         self._diag_count = {"total": 0, "done": 0}
         # 源行分批构建（见 _rebuild_rows）：跨事件循环 tick 摊开构造开销，
@@ -324,6 +335,11 @@ class SourcePage(BasePage):
         # 工具栏
         self._build_toolbar()
         layout.addLayout(self._toolbar)
+
+        self.maintenance_status = QLabel("")
+        self.maintenance_status.setStyleSheet("color: #000000; font-size: 12px;")
+        layout.addWidget(self.maintenance_status)
+        QTimer.singleShot(0, self._schedule_maintenance)
 
         # 诊断进度
         self.progress_label = QLabel("")
@@ -361,6 +377,20 @@ class SourcePage(BasePage):
         if getattr(event, "type", "") == EVENT_SOURCE_VISIBILITY_CHANGED:
             self.refresh()
 
+    def _setting(self, key: str, default):
+        if self._settings is None:
+            return default
+        try:
+            return self._settings.get("source_maintenance", key, default)
+        except Exception:
+            return default
+
+    def _save_setting(self, key: str, value) -> None:
+        if self._settings is None:
+            return
+        self._settings.set("source_maintenance", key, value)
+        self._settings.save()
+
     # ------------------------------------------------------------------ #
     def _build_toolbar(self) -> None:
         self._toolbar = QHBoxLayout()
@@ -380,6 +410,20 @@ class SourcePage(BasePage):
         self.diag_all_btn.setFixedWidth(88)
         self.diag_all_btn.clicked.connect(self._on_diagnose_all)
         self._toolbar.addWidget(self.diag_all_btn)
+
+        self.maintenance_button = QPushButton("模型维护")
+        self.maintenance_button.setFixedWidth(88)
+        self.maintenance_button.clicked.connect(self._on_maintenance_clicked)
+        self._toolbar.addWidget(self.maintenance_button)
+        self.maintenance_pause_button = QPushButton("暂停任务")
+        self.maintenance_pause_button.setFixedWidth(76)
+        self.maintenance_pause_button.setEnabled(False)
+        self.maintenance_pause_button.clicked.connect(self._on_maintenance_pause)
+        self._toolbar.addWidget(self.maintenance_pause_button)
+        self.maintenance_toggle = QCheckBox("每日自动")
+        self.maintenance_toggle.setChecked(bool(self._setting("enabled", False)))
+        self.maintenance_toggle.toggled.connect(self._on_maintenance_toggle)
+        self._toolbar.addWidget(self.maintenance_toggle)
 
         # 搜索/过滤：实时按名称 / ID / 类型隐藏不匹配的源行（仅改可见性）
         self._search_input = QLineEdit()
@@ -537,6 +581,98 @@ class SourcePage(BasePage):
     def _visible_sources(self):
         """当前应显示的所有源（软删除的源在 manager.all() 已不含）。"""
         return self._manager.all(include_adult=True)
+
+    def _maintenance_options(self) -> dict:
+        base_url = os.getenv("CLAW_MODEL_BASE_URL", "")
+        return {
+            "model": "openai" if base_url else "dsh",
+            "model_route": self._model_route,
+            "base_url": base_url,
+            "model_name": os.getenv("CLAW_MODEL_NAME", ""),
+            "api_key": os.getenv("CLAW_MODEL_API_KEY"),
+            "stages": [part for part in str(self._setting("stages", "list+content")).replace(",", "+").split("+") if part],
+        }
+
+    def _on_maintenance_clicked(self) -> None:
+        if self._maintenance_runner.running:
+            return
+        enabled = [source.source_id for source in self._visible_sources() if source.enabled]
+        if not enabled:
+            self.maintenance_status.setText("没有启用的数据源")
+            return
+        self._start_maintenance(enabled, "用户从源管理界面启动")
+
+    def _on_maintenance_pause(self) -> None:
+        if self._maintenance_runner.cancel():
+            self.maintenance_status.setText("正在暂停，等待当前请求结束…")
+            self.maintenance_pause_button.setEnabled(False)
+
+    def _start_maintenance(self, source_ids, reason: str) -> None:
+        if self._maintenance_runner.running:
+            return
+        settings = self._settings
+        network = {
+            "proxy": settings.get("network", "proxy", None) if settings else None,
+            "timeout": float(settings.get("network", "default_timeout", 10)) if settings else 10.0,
+            "retries": int(settings.get("network", "default_retries", 1)) if settings else 1,
+        }
+        options = self._maintenance_options()
+        options["reason"] = reason
+        options["evidence"] = ""
+        self.maintenance_status.setText(f"正在维护 {len(source_ids)} 个源…")
+        self.maintenance_button.setEnabled(False)
+        self.maintenance_pause_button.setEnabled(True)
+        started = self._maintenance_runner.start(source_ids, options, network)
+        if not started:
+            self.maintenance_status.setText("已有维护任务正在运行")
+            self.maintenance_button.setEnabled(True)
+            self.maintenance_pause_button.setEnabled(False)
+
+    def _on_maintenance_progress(self, text: str) -> None:
+        self.maintenance_status.setText(text)
+
+    def _on_maintenance_finished(self, result: dict) -> None:
+        self.maintenance_button.setEnabled(True)
+        self.maintenance_pause_button.setEnabled(False)
+        if result.get("error"):
+            summary = f"维护失败：{result['error']}"
+        else:
+            rows = result.get("results", [])
+            counts = {}
+            for row in rows:
+                counts[row.get("state", "unknown")] = counts.get(row.get("state", "unknown"), 0) + 1
+            summary = "已暂停" if result.get("cancelled") else "维护完成 " + " / ".join(f"{key}: {value}" for key, value in sorted(counts.items()))
+        self.maintenance_status.setText(summary)
+        self.refresh()
+        if self.maintenance_toggle.isChecked():
+            hours = max(1, min(168, int(self._setting("interval_hours", 24))))
+            self._maintenance_timer.start(hours * 3_600_000)
+
+    def _on_maintenance_toggle(self, enabled: bool) -> None:
+        self._save_setting("enabled", bool(enabled))
+        if enabled:
+            self._schedule_maintenance(initial=True)
+        else:
+            self._maintenance_timer.stop()
+
+    def _schedule_maintenance(self, initial: bool = False) -> None:
+        if not self.maintenance_toggle.isChecked() or self._settings is None:
+            return
+        if self._maintenance_runner.running:
+            self._maintenance_timer.start(60_000)
+            return
+        if initial:
+            self._start_maintenance([s.source_id for s in self._visible_sources() if s.enabled],
+                                    "GUI 定时维护启动")
+        interval_hours = max(1, min(168, int(self._setting("interval_hours", 24))))
+        self._maintenance_timer.start(interval_hours * 3_600_000)
+
+    def _on_maintenance_timer(self) -> None:
+        if self.maintenance_toggle.isChecked():
+            self._start_maintenance([s.source_id for s in self._visible_sources() if s.enabled],
+                                    "GUI 定时维护")
+            interval_hours = max(1, min(168, int(self._setting("interval_hours", 24))))
+            self._maintenance_timer.start(interval_hours * 3_600_000)
 
     def _on_enable_all(self) -> None:
         for s in self._visible_sources():

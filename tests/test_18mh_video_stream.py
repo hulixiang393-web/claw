@@ -99,6 +99,18 @@ def test_is_playable_direct_accepts_signed_proxy():
     assert VideoMixin._is_playable_direct(url) is True
 
 
+def test_detail_og_image_selector_resolves_cover_with_claw_parser():
+    import json
+    from framework.config import load_source
+    from framework.parser import Parser
+
+    cfg = json.loads((Path(__file__).resolve().parents[1] / "sources" / "18mh-video.json").read_text(encoding="utf-8"))
+    source = load_source(Path(__file__).resolve().parents[1] / "sources" / "18mh-video.json")
+    cover = cfg["endpoints"]["detail"]["fields"]["cover"]
+    doc = Parser().parse('<meta property="og:image" content="https://img.example/cover.webp">')
+    assert Parser().extract_first(doc, cover, source.base_url) == "https://img.example/cover.webp"
+
+
 def test_source_declares_hls_prefetch_tuning():
     """18mh 分片约 2MB、上游偶发数秒抖动，源级预取必须显式开够深度。
 
@@ -118,6 +130,21 @@ def test_source_declares_hls_prefetch_tuning():
     assert prefetch.get("enabled") is True
     assert int(prefetch.get("depth") or 0) >= 10
     assert int(prefetch.get("workers") or 0) >= 3
+    assert int(hls.get("network_caching_ms") or 0) == 0  # uses shared HLS buffer profile unless measured
+
+
+def test_18mh_detail_cover_fallback_parses_og_image():
+    import json
+    from framework.config import load_source
+    from framework.parser import Parser
+
+    source_path = Path(__file__).resolve().parents[1] / "sources" / "18mh-video.json"
+    cfg = json.loads(source_path.read_text(encoding="utf-8"))
+    source = load_source(source_path)
+    selector = cfg["endpoints"]["detail"]["fields"]["cover"]
+    html = '<meta property="og:image" content="https://18mh.net/social-cover/example.jpg">'
+    cover = Parser().extract_first(Parser().parse(html), selector, source.base_url)
+    assert cover == "https://18mh.net/social-cover/example.jpg"
 
 
 if __name__ == "__main__":

@@ -67,6 +67,11 @@ DEFAULTS: dict = {
         "shelf_export_dir": "library",
         "webdav_url": None,
     },
+    "source_maintenance": {
+        "enabled": False,
+        "interval_hours": 24,
+        "stages": "list+content",
+    },
     "diagnostics": {
         "verbose_logging": False,
         "log_dir": "logs",

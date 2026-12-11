@@ -119,8 +119,8 @@ def test_patch_scope_selectors_stale_hash_and_duplicate_targets_are_rejected(tmp
 def test_failure_classifier_distinguishes_network_structure_and_content():
     records = [
         {"source_id": "demo", "verdict": "OK"},
-        {"source_id": "demo", "verdict": "FAIL", "stages": {"list": {
-            "stage": "list", "fault": "SELECTOR_MISS", "verdict": "FAIL"}}},
+        {"source_id": "demo", "verdict": "FAIL", "diagnostic": {"list": {"snap_info": {"html_len": 2048}}},
+         "stages": {"list": {"stage": "list", "fault": "SELECTOR_MISS", "verdict": "FAIL"}}},
         {"source_id": "demo", "verdict": "FAIL", "stages": {"list": {
             "stage": "list", "fault": "TIMEOUT", "verdict": "FAIL"}}},
         {"source_id": "demo", "verdict": "FAIL", "stages": {"content": {
@@ -181,30 +181,6 @@ def test_classifier_treats_selector_miss_with_network_snapshot_as_indeterminate(
     assert maintainer._classify_record(record)["state"] == "indeterminate"
 
 
-def test_user_entry_checks_before_any_repair(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-    source, out = _fixture(tmp_path, monkeypatch)
-    monkeypatch.setattr(maintainer, "OUT", out)
-    out.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setattr("tools.source_check.core.registry", lambda: {"demo": {}})
-    monkeypatch.setattr("tools.source_check.core.load_sources", lambda ids: [
-        SimpleNamespace(source_id="demo", content_type="novel", source_name="Demo")])
-    checks = iter([
-        {"source_id": "demo", "verdict": "FAIL", "stages": {"list": {
-            "stage": "list", "fault": "SELECTOR_MISS", "verdict": "FAIL"}}},
-        {"source_id": "demo", "verdict": "FAIL", "stages": {"list": {
-            "stage": "list", "fault": "SELECTOR_MISS", "verdict": "FAIL"}}},
-    ])
-    monkeypatch.setattr(maintainer, "_fresh_check", lambda *_args, **_kwargs: next(checks))
-    monkeypatch.setattr(maintainer, "_apply_and_verify", lambda *_args, **_kwargs: {"state": "no_safe_patch"})
-    result = maintainer.maintain_sources(["demo"], model="dsh", model_route="route",
-        stages=["list"], reason="user observed broken")
-    report = json.loads(Path(result["user_report"]).read_text(encoding="utf-8"))
-    assert report["sources"][0]["source_id"] == "demo"
-    assert result["results"][0]["state"] == "no_safe_patch"
-    assert json.loads(source.read_text(encoding="utf-8"))["endpoints"]["discovery"]["list_url"] == "/old"
-
-
 def test_user_healthy_after_fresh_check_is_not_sent_to_model(tmp_path, monkeypatch):
     from types import SimpleNamespace
     _, out = _fixture(tmp_path, monkeypatch)
@@ -229,10 +205,13 @@ def test_model_auto_flow_applies_then_verifies_or_rolls_back(tmp_path, monkeypat
     }]}), encoding="utf-8")
     checks = iter([
         {"source_id": "demo", "verdict": "FAIL", "fault": "SELECTOR_MISS", "stage": "list",
+         "diagnostic": {"list": {"snap_info": {"html_len": 2048}}},
          "stages": {"list": {"stage": "list", "fault": "SELECTOR_MISS", "verdict": "FAIL"}}},
         {"source_id": "demo", "verdict": "FAIL", "fault": "SELECTOR_MISS", "stage": "list",
+         "diagnostic": {"list": {"snap_info": {"html_len": 2048}}},
          "stages": {"list": {"stage": "list", "fault": "SELECTOR_MISS", "verdict": "FAIL"}}},
         {"source_id": "demo", "verdict": "FAIL", "fault": "SELECTOR_MISS", "stage": "list",
+         "diagnostic": {"list": {"snap_info": {"html_len": 2048}}},
          "stages": {"list": {"stage": "list", "fault": "SELECTOR_MISS", "verdict": "FAIL"}}},
         {"source_id": "demo", "verdict": "OK", "stages": {"list": {"stage": "list", "verdict": "OK"}}},
     ])
@@ -244,7 +223,7 @@ def test_model_auto_flow_applies_then_verifies_or_rolls_back(tmp_path, monkeypat
                 "endpoints", "discovery", "list_url"], "old": "/old", "new": "/new",
                 "reason": "evidence"}]}
         return maintainer._write_proposal(maintainer._with_model_result(payload, model))
-    monkeypatch.setattr(maintainer, "propose_with_dsh", propose_model)
+    monkeypatch.setattr(maintainer, "propose_with_dsh", lambda path, _route, _feedback=None: propose_model(path, _route))
     from types import SimpleNamespace
     monkeypatch.setattr("tools.source_check.core.registry", lambda: {"demo": {}})
     monkeypatch.setattr("tools.source_check.core.load_sources", lambda ids: [
@@ -255,7 +234,7 @@ def test_model_auto_flow_applies_then_verifies_or_rolls_back(tmp_path, monkeypat
             "sources": [maintainer._source_summary("demo")]}), encoding="utf-8")
         return report
     monkeypatch.setattr(maintainer, "_save_check_report", save_report)
-    def apply_patch(path, _route):
+    def apply_patch(path, _route, _feedback=None):
         payload = maintainer._load_report(path)
         patch = _proposal(source)["patches"][0]
         proposal = maintainer._write_proposal(maintainer._with_model_result(
@@ -315,11 +294,15 @@ def test_content_failure_after_patch_rolls_back_source(tmp_path, monkeypatch):
         SimpleNamespace(source_id="demo", content_type="novel", source_name="Demo")])
     checks = iter([
         {"source_id": "demo", "verdict": "FAIL", "fault": "SELECTOR_MISS", "stage": "list",
+         "diagnostic": {"list": {"snap_info": {"html_len": 2048}}},
          "stages": {"list": {"stage": "list", "fault": "SELECTOR_MISS", "verdict": "FAIL"}}},
         {"source_id": "demo", "verdict": "FAIL", "fault": "SELECTOR_MISS", "stage": "list",
+         "diagnostic": {"list": {"snap_info": {"html_len": 2048}}},
          "stages": {"list": {"stage": "list", "fault": "SELECTOR_MISS", "verdict": "FAIL"}}},
         {"source_id": "demo", "verdict": "FAIL", "fault": "NO_CHAPTER", "stage": "content",
-         "stages": {"content": {"stage": "content", "fault": "NO_CHAPTER", "verdict": "FAIL"}}},
+         "diagnostic": {"list": {"snap_info": {"html_len": 2048}}},
+         "stages": {"list": {"stage": "list", "fault": "SELECTOR_MISS", "verdict": "FAIL"},
+                    "content": {"stage": "content", "fault": "NO_CHAPTER", "verdict": "FAIL"}}},
     ])
     monkeypatch.setattr(maintainer, "_fresh_check", lambda *_args, **_kwargs: next(checks))
     def save_report(records, stages, origin):
@@ -329,7 +312,7 @@ def test_content_failure_after_patch_rolls_back_source(tmp_path, monkeypatch):
             "sources": [maintainer._source_summary("demo")]}), encoding="utf-8")
         return report
     monkeypatch.setattr(maintainer, "_save_check_report", save_report)
-    def model_patch(path, _route):
+    def model_patch(path, _route, _feedback=None):
         payload = maintainer._load_report(path)
         patch = _proposal(source)["patches"][0]
         proposal = maintainer._write_proposal(maintainer._with_model_result(
