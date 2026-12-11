@@ -215,6 +215,8 @@ def check_one(source_id: str, source, spec: dict, stages: list[str],
         st["verdict"] = verdict
         st["verdict_reason"] = reason
         rec["stages"][stage] = st
+        if stage == "list":
+            rec["diagnostic"] = {"list": st}
         if verdict == "FAIL":
             rec.update(ok=False, fault=st.get("fault") or "FAIL", detail=reason)
             break  # 前置阶段挂了，后面的阶段没有意义

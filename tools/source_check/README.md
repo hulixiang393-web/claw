@@ -57,25 +57,29 @@ python -m tools.source_check.run --show-registry
 
 也可以直接跑脚本：`python tools\source_check\run.py --all --stage content`（会自己加 sys.path）。
 
-## 模型辅助源维护
+## 自动模型辅助源维护
 
-`tools.source_maintainer` 复用上面的 `source_check` 体检。模型只收到 FAIL 源的错误阶段摘要和发现配置白名单；报告 URL 中的签名查询、Cookie/Authorization、HTML 正文等敏感数据会在发送前剔除。已登记的 18+ 源只发送检测结果，不发送 cookies、headers 或用户书架。
+`tools.source_maintainer maintain` 可按指定源或全部 53 个已登记源巡检；`report` 是用户主动报障入口。二者都会以 source_check 的实测结果为准，不把用户描述直接当损坏结论。
 
 ```powershell
-# 列表、详情/内容链路体检（阶段按需选 list+content+deep）
-python -m tools.source_maintainer scan --ids jptt --stage list+content --proxy http://127.0.0.1:65532
+# 用户报告一个或多个坏源，自动检查、修复并验证
+python -m tools.source_maintainer report --ids jptt --stage list+content --reason "分类页一直空白" --evidence "点击标签后列表为空" --proxy http://127.0.0.1:65532
 
-# 用当前 DSH 模型路由提出候选（需要该 profile 已配置凭据）
-python -m tools.source_maintainer propose --report reports/source_check/check-<时间>.json --model-route deepseek-official
+# 定期巡检指定源；--all 会检查所有登记源
+python -m tools.source_maintainer maintain --ids jptt,dm5 --stage list+content --proxy http://127.0.0.1:65532
+python -m tools.source_maintainer maintain --all --stage list --proxy http://127.0.0.1:65532
 
-# 或配置 OpenAI 兼容端点：CLAW_MODEL_BASE_URL、CLAW_MODEL_NAME；密钥用 CLAW_MODEL_API_KEY 环境变量
-
-# 人工检查 reports/source_maintenance/proposal-*.json 后才显式应用
-python -m tools.source_maintainer apply reports/source_maintenance/proposal-<时间>-<id>.json
-python -m tools.source_maintainer rollback reports/source_maintenance/backup-<时间>-<id>.json
+# 默认使用当前 DSH 的 deepseek-official 路由；也可用 OpenAI 兼容 endpoint
+$env:CLAW_MODEL_BASE_URL = "https://your-compatible-endpoint/v1"
+$env:CLAW_MODEL_NAME = "your-model"
+$env:CLAW_MODEL_API_KEY = "<本机环境变量，不写入配置或仓库>"
 ```
 
-提案默认不会改源文件。只允许对 `endpoints.discovery` 下的列表 URL 和 CSS/XPath 选择器提出最多 5 项字符串改动；模型无法自行扩展补丁范围。应用前检查 JSON 指针旧值、源文件 SHA-256、路径/选择器语法及 `SourceConfig`，备份原始字节后原子替换。回滚会比对应用后哈希，源文件若有后续人工编辑则拒绝覆盖。模型不可用时，扫描、审查已有提案、应用和回滚仍可离线运行。
+判断规则：OK 视为正常；DNS/超时/反爬/403/429/5xx 归为网络不可判定，不自动改配置。列表 `SELECTOR_MISS` 需要连续复现才进入修复；请求失败/空快照会还原为网络不可判定。详情/章节/正文故障用原失败阶段复测，不会因用户举报直接被改写。模型输入会脱敏，不含 Cookie、Authorization、HTML 快照或书架。
+
+应用范围为 `endpoints.discovery` 列表配置、`endpoints.detail` 的标题/封面/简介/标签选择器，以及 `endpoints.content` 章节目录与正文的 CSS/XPath 选择器。内容错误可交由模型分析，但只有白名单目标可以自动改写；播放 URL、媒体和播放器配置不会自动修复。禁止修改 base URL、headers、cookies、代理和搜索。模型必须返回严格 JSON，补丁通过路径白名单、旧值、源 SHA-256、selector 语法和 `SourceConfig` 校验后才会应用。应用后重跑原失败阶段；任何 FAIL 或验证异常都会用备份自动回滚。每次检查、提案和应用均写入 `reports/source_maintenance/`，可以审计。
+
+模型不可用时只记录报告并返回错误/不可判定，不会模拟成功；离线的 proposal 审核、apply 和 rollback 仍可使用。
 
 ### 常用参数
 
