@@ -224,6 +224,7 @@
   "media": {
     "format": "hls",
     "hls": {
+      "network_caching_ms": 15000,
       "prefetch": {
         "enabled": true,
         "depth": 12,

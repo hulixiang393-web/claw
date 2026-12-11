@@ -130,7 +130,7 @@ def test_source_declares_hls_prefetch_tuning():
     assert prefetch.get("enabled") is True
     assert int(prefetch.get("depth") or 0) >= 10
     assert int(prefetch.get("workers") or 0) >= 3
-    assert int(hls.get("network_caching_ms") or 0) == 0  # uses shared HLS buffer profile unless measured
+    assert int(hls.get("network_caching_ms") or 0) == 15000
 
 
 def test_18mh_detail_cover_fallback_parses_og_image():

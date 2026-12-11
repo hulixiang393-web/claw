@@ -84,6 +84,22 @@ def test_local_playback_prefetch_uses_hls_config(monkeypatch):
     assert calls == [(True, 8, 4)]
 
 
+def test_18mh_source_specific_network_buffer_reaches_mpv(monkeypatch):
+    from pathlib import Path
+    from framework.config import load_source
+    from gui.pages.reader.video_view import VideoView
+
+    source = load_source(Path(__file__).resolve().parents[1] / "sources" / "18mh-video.json")
+    view = VideoView.__new__(VideoView)
+    view._source = source
+    assert view._source_network_caching_ms() == 15000
+    from framework.player_session import PlayerSession
+    player = PlayerSession.__new__(PlayerSession)
+    player._user_args = []
+    args = player._merged_args([], "hls", view._source_network_caching_ms())
+    assert "--demuxer-max-bytes=120MiB" in args
+
+
 def test_18mh_video_prefetch_config_is_applied_to_media_proxy(monkeypatch):
     from pathlib import Path
     from framework.config import load_source
